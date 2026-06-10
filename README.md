@@ -14,6 +14,142 @@ A composite GitHub Action that wraps user-supplied bash scripts with a full-feat
       log_success "Done"
 ```
 
+## Examples
+
+### Docker Build & Push
+
+Validates prerequisites, builds and pushes an image with retry logic, and posts a summary on completion.
+
+```yaml
+- uses: owner/bash-action@v1
+  with:
+    script: |
+      assert_var "REGISTRY"
+      assert_var "IMAGE_TAG"
+      assert_command "docker"
+
+      register_cleanup "docker logout $REGISTRY"
+      mask_value "$DOCKER_PASSWORD"
+      echo "$DOCKER_PASSWORD" | docker login "$REGISTRY" -u "$DOCKER_USER" --password-stdin
+
+      timed_group "Build image" docker build -t "$REGISTRY/myapp:$IMAGE_TAG" .
+      retry 3 5 docker push "$REGISTRY/myapp:$IMAGE_TAG"
+
+      add_summary "**Image pushed:** \`$REGISTRY/myapp:$IMAGE_TAG\`"
+  env:
+    REGISTRY: ghcr.io/myorg
+    IMAGE_TAG: ${{ github.sha }}
+    DOCKER_USER: ${{ secrets.DOCKER_USER }}
+    DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+```
+
+### Test Suite with Coverage
+
+Runs tests inside a group, exports the coverage percentage as a step output, and writes a summary table.
+
+```yaml
+- uses: owner/bash-action@v1
+  id: tests
+  with:
+    script: |
+      group "Run unit tests" go test -coverprofile=coverage.out ./...
+
+      coverage=$(go tool cover -func=coverage.out | grep total | awk '{print $3}')
+      set_output "coverage" "$coverage"
+      set_env "COVERAGE" "$coverage"
+
+      add_summary_heading "Test Results" 2
+      add_summary_table "Metric|Value" "Coverage|$coverage" "Status|passed"
+      log_success "Tests passed with $coverage coverage"
+```
+
+### Deploy with Rollback
+
+Uses a timeout to cap deployment time, masks secrets, and registers a rollback cleanup in case any step fails.
+
+```yaml
+- uses: owner/bash-action@v1
+  with:
+    script: |
+      assert_command "kubectl"
+      assert_var "KUBE_TOKEN"
+      mask_value "$KUBE_TOKEN"
+
+      register_cleanup "kubectl rollout undo deployment/myapp -n production"
+
+      timed_group "Deploy" kubectl set image deployment/myapp \
+        myapp="myregistry/myapp:$TAG" -n production
+
+      timed_group "Wait for rollout" kubectl rollout status \
+        deployment/myapp -n production --timeout=120s
+
+      log_success "Deployment complete"
+      add_summary "**Deployed** \`$TAG\` to production"
+    timeout: '300'
+  env:
+    TAG: ${{ github.sha }}
+    KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+```
+
+### Health Check — Wait for Service
+
+Polls a health endpoint with retry. Useful after a deployment or when starting a dependent service.
+
+```yaml
+- uses: owner/bash-action@v1
+  with:
+    script: |
+      log_info "Waiting for service to become healthy..."
+      retry 10 5 curl -sf https://myapp.example.com/healthz
+      log_success "Service is healthy"
+```
+
+### Multi-step CI Pipeline
+
+Combines assertions, groups, retry, outputs, and summary in a single workflow step.
+
+```yaml
+- uses: owner/bash-action@v1
+  id: ci
+  with:
+    script: |
+      assert_var "GITHUB_TOKEN"
+      assert_command "node"
+
+      timed_group "Install dependencies" npm ci
+      timed_group "Lint" npm run lint
+      timed_group "Unit tests" npm test
+
+      timed_group "Build" npm run build
+      set_output "build_sha" "$(sha256sum dist/bundle.js | cut -d' ' -f1)"
+
+      retry 3 10 npm publish --provenance
+      log_success "Package published"
+
+      add_summary_heading "CI Summary" 2
+      add_summary_table "Step|Result" "Lint|passed" "Tests|passed" "Publish|done"
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### Conditional Debug Diagnostics
+
+Uses the `debug` input and `working-directory` to run diagnostic commands only when debug mode is enabled.
+
+```yaml
+- uses: owner/bash-action@v1
+  with:
+    script: |
+      log_debug "Node version: $(node --version)"
+      log_debug "npm cache: $(npm config get cache)"
+      log_debug "Disk usage: $(df -h .)"
+
+      log_info "Running build..."
+      npm run build
+    debug: 'true'
+    working-directory: ./frontend
+```
+
 ## Inputs
 
 | Input | Required | Default | Description |
