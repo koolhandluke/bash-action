@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Lint library modules
+        run: shellcheck lib/*.sh entrypoint.sh
+
+  bats:
+    name: BATS (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install BATS (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bats
+
+      - name: Install BATS (macOS)
+        if: runner.os == 'macOS'
+        run: brew install bats-core
+
+      - name: Install BATS (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/bats-core/bats-core.git /tmp/bats
+          /tmp/bats/install.sh "$HOME/bats"
+          echo "$HOME/bats/bin" >> "$GITHUB_PATH"
+
+      - name: Run tests
+        shell: bash
+        run: bats tests/*.bats
+
+  integration:
+    name: Integration (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Basic execution
+        id: basic
+        uses: ./
+        with:
+          script: |
+            log_info "Hello from bash-action"
+            log_success "Basic test passed"
+
+      - name: Verify duration output
+        shell: bash
+        run: |
+          echo "Duration: ${{ steps.basic.outputs.duration }}"
+          echo "Exit code: ${{ steps.basic.outputs.exit-code }}"
+          [[ "${{ steps.basic.outputs.exit-code }}" == "0" ]]
+
+      - name: Assertions test
+        uses: ./
+        with:
+          script: |
+            assert_command "bash"
+            assert_var "GITHUB_REPOSITORY"
+            log_success "Assertions passed"
+
+      - name: Retry test
+        uses: ./
+        with:
+          script: |
+            counter_file="$(mktemp)"
+            echo "0" > "$counter_file"
+
+            pass_on_second() {
+              local c
+              c=$(cat "$counter_file")
+              c=$((c + 1))
+              echo "$c" > "$counter_file"
+              [[ "$c" -ge 2 ]]
+            }
+
+            retry 3 0 pass_on_second
+            log_success "Retry passed"
+
+      - name: Timeout test (should complete)
+        uses: ./
+        with:
+          script: |
+            echo "This should finish"
+          timeout: '30'
+
+      - name: Debug mode test
+        uses: ./
+        with:
+          script: |
+            log_debug "This should appear"
+            log_info "Debug mode active"
+          debug: 'true'
+
+      - name: Working directory test
+        uses: ./
+        with:
+          script: |
+            assert_file_exists "action.yml"
+            log_success "Working directory correct"
+          working-directory: ${{ github.workspace }}

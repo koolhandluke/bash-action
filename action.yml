@@ -1,0 +1,41 @@
+name: 'Bash Action'
+description: 'Execute bash scripts with a full-featured framework: logging, retry, assertions, timeouts, and more'
+
+inputs:
+  script:
+    description: 'Bash script to execute (all library functions available)'
+    required: true
+  timeout:
+    description: 'Timeout in seconds (0 = no timeout)'
+    required: false
+    default: '0'
+  debug:
+    description: 'Enable debug mode (also activates via ACTIONS_STEP_DEBUG)'
+    required: false
+    default: 'false'
+  working-directory:
+    description: 'Working directory for execution'
+    required: false
+    default: '.'
+
+outputs:
+  duration:
+    description: 'Total execution time in seconds'
+    value: ${{ steps.run.outputs.duration }}
+  exit-code:
+    description: 'Script exit code'
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_SCRIPT: ${{ inputs.script }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_DEBUG: ${{ inputs.debug }}
+        BASH_ACTION_DIR: ${{ github.action_path }}
+      run: |
+        source "$BASH_ACTION_DIR/entrypoint.sh"
